@@ -5,6 +5,7 @@ import com.gage.customer.service.persistence.entity.RegionEntity;
 import com.gage.customer.service.persistence.repository.CustomerRepository;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -12,35 +13,47 @@ import java.util.List;
 @AllArgsConstructor
 public class CustomerServiceImpl implements CustomerService {
 
-    private CustomerRepository customerRepository;
+    private final CustomerRepository customerRepository;
 
     @Override
+    @Transactional(readOnly = true)
     public List<CustomerEntity> findCustomerAll() {
-        return customerRepository.findAll();
+
+        return customerRepository.findAllWithRegion();
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<CustomerEntity> findCustomersByRegion(Long idRegion) {
-        return customerRepository.findByRegionId(idRegion);
+        return customerRepository.findByRegionIdWithRegion(idRegion);
     }
 
     @Override
+    @Transactional
     public CustomerEntity createCustomer(CustomerEntity customer) {
 
-        var numberId=customer.getNumberID();
-        CustomerEntity customerDB = customerRepository.findByNumberID ( numberId);
-        if (customerDB != null){
-            return  customerDB;
+        CustomerEntity customerDB = customerRepository.findByNumberID (customer.getNumberID());
+
+        if (customerDB != null) {
+            return customerRepository.findByIdWithRegion(customerDB.getId())
+                    .orElseThrow();
         }
 
         customer.setState("CREATED");
-        customerDB = customerRepository.save ( customer );
-        return customerDB;
+
+        CustomerEntity saved = customerRepository.save(customer);
+
+        return customerRepository.findByIdWithRegion(saved.getId())
+                .orElseThrow();
     }
 
     @Override
+    @Transactional
     public CustomerEntity updateCustomer(CustomerEntity customer) {
-        CustomerEntity customerDB = getCustomer(customer.getId());
+        CustomerEntity customerDB = customerRepository
+                .findByIdWithRegion(customer.getId())
+                .orElse(null);
+
         if (customerDB == null){
             return  null;
         }
@@ -49,21 +62,33 @@ public class CustomerServiceImpl implements CustomerService {
         customerDB.setEmail(customer.getEmail());
         customerDB.setPhotoUrl(customer.getPhotoUrl());
 
-        return  customerRepository.save(customerDB);
+        customerRepository.save(customerDB);
+
+        return customerRepository.findByIdWithRegion(customerDB.getId())
+                .orElseThrow();
     }
 
     @Override
     public CustomerEntity deleteCustomer(CustomerEntity customer) {
-        CustomerEntity customerDB = getCustomer(customer.getId());
-        if (customerDB ==null){
+        CustomerEntity customerDB = customerRepository
+                .findByIdWithRegion(customer.getId())
+                .orElse(null);
+
+        if (customerDB == null){
             return  null;
         }
-        customer.setState("DELETED");
-        return customerRepository.save(customer);
+
+        customerDB.setState("DELETED");
+
+        customerRepository.save(customerDB);
+
+        return customerRepository.findByIdWithRegion(customerDB.getId())
+                .orElseThrow();
     }
 
     @Override
+    @Transactional(readOnly = true)
     public CustomerEntity getCustomer(Long id) {
-        return  customerRepository.findById(id).orElse(null);
+        return customerRepository.findByIdWithRegion(id).orElse(null);
     }
 }

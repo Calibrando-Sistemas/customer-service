@@ -42,8 +42,8 @@ public class CustomerEntity {
 
 
     @NotNull(message = "la región no puede ser vacia")
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "region_id")
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "region_id", nullable = false)
     @JsonIgnoreProperties({ "hibernateLazyInitializer", "handler" })
     private RegionEntity region;
 
