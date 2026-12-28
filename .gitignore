@@ -31,4 +31,5 @@ build/
 ### VS Code ###
 .vscode/
 
-/k3s/auth-secret.yaml
+/customer-service.tar
+/k3s/customer-secret.yaml
