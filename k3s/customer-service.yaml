@@ -59,14 +59,14 @@ spec:
 
           startupProbe:
             httpGet:
-              path: /actuator/health/liveness
+              path: /customer-service/v1/actuator/health/liveness
               port: http
             periodSeconds: 10
             failureThreshold: 30
 
           readinessProbe:
             httpGet:
-              path: /actuator/health/readiness
+              path: /customer-service/v1/actuator/health/readiness
               port: http
             periodSeconds: 10
             timeoutSeconds: 3
@@ -74,7 +74,7 @@ spec:
 
           livenessProbe:
             httpGet:
-              path: /actuator/health/liveness
+              path: /customer-service/v1/actuator/health/liveness
               port: http
             periodSeconds: 20
             timeoutSeconds: 3
@@ -119,9 +119,10 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - http:
+    - host: locallyingress.gage.com
+      http:
         paths:
-          - path: /api/customer
+          - path: /customer-service/v1
             pathType: Prefix
             backend:
               service:
