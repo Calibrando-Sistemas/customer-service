@@ -1,0 +1,162 @@
+
+  name: Validate Release
+
+  on:
+    pull_request:
+      branches:
+        - main
+      types: [opened, synchronize, reopened, edited]
+
+  permissions:
+    contents: read
+    pull-requests: read
+
+  jobs:
+    validate:
+      runs-on: [self-hosted, Linux, X64]
+
+      steps:
+        - name: Checkout
+          uses: actions/checkout@v4
+          with:
+            ref: ${{ github.event.pull_request.head.sha }}
+            fetch-depth: 0
+
+        - name: Validate SemVer
+          shell: bash
+          env:
+            BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+            PR_NUMBER: ${{ github.event.pull_request.number }}
+            GH_TOKEN: ${{ github.token }}
+          run: |
+            set -euo pipefail
+            
+            git fetch origin "$BASE_BRANCH" --tags
+            
+            # Obtener el último tag publicado
+            LAST_TAG=$(git tag -l 'customer-service-v[0-9]*' \
+              --sort=-version:refname | head -n 1)
+            
+            # Obtener la versión declarada en Maven
+            CURRENT_VERSION=$(mvn help:evaluate \
+              -Dexpression=project.version \
+              -q -DforceStdout)
+            
+            if [[ ! "$CURRENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Versión Maven inválida: $CURRENT_VERSION"
+              exit 1
+            fi
+            
+            # Primera publicación
+            if [ -z "$LAST_TAG" ]; then
+              echo "Primer release de customer-service."
+            
+              if [ "$CURRENT_VERSION" != "1.0.0" ]; then
+                echo "::error::La primera versión debe ser 1.0.0."
+                echo "Versión en POM: $CURRENT_VERSION"
+                exit 1
+              fi
+            
+              echo "================================"
+              echo "Primer release validado"
+              echo "Versión inicial: 1.0.0"
+              echo "================================"
+              exit 0
+            fi
+            
+            # Obtener versión del último tag
+            LAST_VERSION="${LAST_TAG#customer-service-v}"
+            
+            if [[ ! "$LAST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Último tag inválido: $LAST_TAG"
+              exit 1
+            fi
+            
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$LAST_VERSION"
+            
+            # Obtener commits del PR mediante GitHub API
+            command -v curl >/dev/null || {
+              echo "::error::curl no está instalado."
+              exit 1
+            }
+            
+            command -v jq >/dev/null || {
+              echo "::error::jq no está instalado."
+              exit 1
+            }
+            
+            RESPONSE=$(curl --fail --silent --show-error --location \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits?per_page=100")
+            
+            if ! echo "$RESPONSE" | jq -e 'type == "array" and length > 0' >/dev/null; then
+              echo "::error::No se pudieron obtener los commits del PR."
+              exit 1
+            fi
+            
+            COMMITS=$(echo "$RESPONSE" | jq -r '.[].commit.message')
+            
+            echo "Commits encontrados:"
+            echo "$COMMITS"
+            
+            # Determinar incremento SemVer
+            BUMP="none"
+            
+            BREAKING_PATTERN='BREAKING CHANGE:'
+            MAJOR_PATTERN='^[a-zA-Z]+(\([^)]+\))?!:'
+            MINOR_PATTERN='^feat(\([^)]+\))?:'
+            PATCH_PATTERN='^fix(\([^)]+\))?:'
+            
+            while IFS= read -r MESSAGE; do
+              [[ -z "$MESSAGE" ]] && continue
+            
+              if [[ "$MESSAGE" =~ $BREAKING_PATTERN ]] ||
+                 [[ "$MESSAGE" =~ $MAJOR_PATTERN ]]; then
+                BUMP="major"
+                break
+            
+              elif [[ "$MESSAGE" =~ $MINOR_PATTERN ]]; then
+                BUMP="minor"
+            
+              elif [[ "$MESSAGE" =~ $PATCH_PATTERN ]] &&
+                   [[ "$BUMP" == "none" ]]; then
+                BUMP="patch"
+              fi
+            
+            done <<< "$COMMITS"
+            
+            # Calcular versión esperada
+            case "$BUMP" in
+              major)
+                EXPECTED="$((MAJOR + 1)).0.0"
+                ;;
+              minor)
+                EXPECTED="$MAJOR.$((MINOR + 1)).0"
+                ;;
+              patch)
+                EXPECTED="$MAJOR.$MINOR.$((PATCH + 1))"
+                ;;
+              none)
+                echo "::error::No se encontró un commit feat, fix o BREAKING CHANGE."
+                exit 1
+                ;;
+            esac
+            
+            # Comparar versión Maven
+            if [ "$CURRENT_VERSION" != "$EXPECTED" ]; then
+              echo "::error::Versión incorrecta."
+              echo "Última versión: $LAST_VERSION"
+              echo "Incremento detectado: $BUMP"
+              echo "Versión esperada: $EXPECTED"
+              echo "Versión en POM: $CURRENT_VERSION"
+              exit 1
+            fi
+            
+            echo "================================"
+            echo "Validación SemVer exitosa"
+            echo "Última versión: $LAST_VERSION"
+            echo "Incremento: $BUMP"
+            echo "Nueva versión: $CURRENT_VERSION"
+            echo "================================"

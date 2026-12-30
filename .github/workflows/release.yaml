@@ -1,0 +1,140 @@
+
+  name: Release Customer Service
+
+  on:
+    push:
+      branches:
+        - main
+
+  permissions:
+    contents: write
+
+  concurrency:
+    group: release-customer-service
+    cancel-in-progress: false
+
+  jobs:
+    release:
+      runs-on: [self-hosted, Linux, X64]
+
+      steps:
+        - name: Checkout
+          uses: actions/checkout@v4
+          with:
+            fetch-depth: 0
+
+        - name: Read version
+          id: version
+          shell: bash
+          run: |
+            set -euo pipefail
+            
+            VERSION=$(mvn help:evaluate \
+              -Dexpression=project.version \
+              -q -DforceStdout)
+            
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Versión Maven inválida: $VERSION"
+              exit 1
+            fi
+            
+            TAG="customer-service-v${VERSION}"
+            
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            
+            echo "Versión: $VERSION"
+            echo "Tag: $TAG"
+
+        - name: Check existing tag
+          env:
+            TAG: ${{ steps.version.outputs.tag }}
+          run: |
+            set -euo pipefail
+            
+            if git ls-remote --exit-code --tags origin \
+              "refs/tags/$TAG" >/dev/null 2>&1; then
+              echo "::error::El tag $TAG ya existe."
+              exit 1
+            fi
+
+        - name: Build application
+          run: mvn clean package -DskipTests
+
+        - name: Build Docker image
+          env:
+            VERSION: ${{ steps.version.outputs.version }}
+          run: |
+            set -euo pipefail
+            
+            docker build -t customer-service:${VERSION} .
+
+        - name: Import image into k3s
+          env:
+            VERSION: ${{ steps.version.outputs.version }}
+          run: |
+            set -euo pipefail
+            
+            docker save customer-service:${VERSION} \
+              -o /tmp/customer-service.tar
+            
+            sudo k3s ctr images import /tmp/customer-service.tar
+
+        - name: Deploy to Kubernetes
+          env:
+            VERSION: ${{ steps.version.outputs.version }}
+          run: |
+            set -euo pipefail
+            
+            sudo k3s kubectl set image \
+              deployment/customer-service \
+              app-customer=customer-service:${VERSION} \
+              -n gage
+            
+            sudo k3s kubectl rollout status \
+              deployment/customer-service \
+              -n gage \
+              --timeout=180s
+
+        - name: Create Git tag
+          env:
+            TAG: ${{ steps.version.outputs.tag }}
+          run: |
+            set -euo pipefail
+            
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            
+            git tag -a "$TAG" -m "Release $TAG"
+            
+            git push origin "$TAG"
+            
+            echo "Tag publicado: $TAG"
+
+        - name: Cleanup old DESA images
+          if: success()
+          env:
+            VERSION: ${{ steps.version.outputs.version }}
+          shell: bash
+          run: |
+            set -euo pipefail
+            
+            echo "Limpiando imágenes antiguas de Docker..."
+            
+            docker images customer-service \
+              --format '{{.Repository}}:{{.Tag}}' \
+              | grep -vxF "customer-service:${VERSION}" \
+              | xargs -r docker image rm
+            
+            echo "Limpiando imágenes antiguas de k3s..."
+            
+            sudo k3s ctr images ls -q \
+              | grep '^docker.io/library/customer-service:' \
+              | grep -vxF "docker.io/library/customer-service:${VERSION}" \
+              | xargs -r sudo k3s ctr images rm
+            
+            echo "Limpieza DESA completada."
+
+        - name: Cleanup temporary files
+          if: always()
+          run: rm -f /tmp/customer-service.tar

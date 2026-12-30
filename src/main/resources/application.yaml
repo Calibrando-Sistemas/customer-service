@@ -1,0 +1,52 @@
+spring:
+  application:
+    name: customer-service
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+
+jwt:
+  secret:
+    key: ${JWT_SECRET}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+
+    # Spring Security
+    org.springframework.security: INFO
+    org.springframework.security.authentication: INFO
+    org.springframework.security.authorization: INFO
+    org.springframework.security.web: INFO
+
+    # Spring Web
+    org.springframework.web: WARN
+
+    # Hibernate
+    org.hibernate: WARN
+
+    # HikariCP
+    com.zaxxer.hikari: INFO
+
+    # Aplicación
+    com.gage.customer.service: INFO
+
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{traceId:-}] %logger{36} - %msg%n"
